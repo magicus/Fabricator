@@ -221,9 +221,11 @@ class BlinkRun:
     def pids(self) -> list[int]:
         return [int(pid) for pid in (self.group / "cgroup.procs").read_text().split()]
 
-    def kill(self) -> None:
-        if self.populated():
-            (self.group / "cgroup.kill").write_text("1")
+    def kill(self) -> bool:
+        if not self.populated():
+            return False
+        (self.group / "cgroup.kill").write_text("1")
+        return True
 
     def close(self) -> None:
         self.group.rmdir()

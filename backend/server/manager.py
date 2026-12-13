@@ -887,12 +887,14 @@ class ServerManager:
                     proc.wait(timeout=30)
                 except subprocess.TimeoutExpired:
                     logger.warning("Blink shut down too slowly in %s, killing its cgroup", self.cwd)
-            self._close_blink_run()
+            forced = self._close_blink_run()
             if proc is not None:
                 proc.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired) as exc:
             logger.warning("Could not stop Blink in %s: %s", self.cwd, exc)
             return {"status": "running", "message": f"Could not stop Blink: {exc}"}
+        if forced:
+            return {"status": "stopped", "forced": True, "message": "Blink server was forcibly stopped"}
         return {"status": "stopped", "message": "Server stopped"}
 
     def _watch_blink_exit(self, proc: subprocess.Popen, run: blink.BlinkRun) -> None:
@@ -901,20 +903,22 @@ class ServerManager:
             # stop() takes over cleanup after it unpublishes this process.
             if self._process is proc and self._blink_run is run:
                 try:
-                    self._close_blink_run()
+                    if self._close_blink_run():
+                        logger.warning("Killed remaining processes in %s after Blink exited", self.cwd)
                 except OSError:
                     logger.exception("Could not clean up the Blink cgroup in %s", self.cwd)
 
-    def _close_blink_run(self) -> None:
+    def _close_blink_run(self) -> bool:
         run = self._blink_run
         if run is None:
-            return
-        run.kill()
+            return False
+        forced = run.kill()
         deadline = time.monotonic() + 5
         while run.populated() and time.monotonic() < deadline:
             time.sleep(0.05)
         run.close()
         self._blink_run = None
+        return forced
 
     @property
     def is_running(self) -> bool:

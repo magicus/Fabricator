@@ -163,6 +163,30 @@ def test_flush_warning_does_not_abort_backup(
     assert Path(snapshot["filePath"]).exists()
 
 
+def test_shutdown_backup_warns_when_a_sleeping_server_is_forcibly_stopped(
+    backups_env, monkeypatch, tmp_path,
+):
+    storage = backups_env["storage"]
+    service = backups_env["service"]
+    install = _seed_server(backups_env["tmp"], "srv_sleep")
+    cfg = storage.create_config(
+        "srv_sleep",
+        {"name": "Offline", "storagePath": str(tmp_path / "store"), "shutdown": True},
+    )
+    registry, _ = _fake_registry(install, running=True)
+    registry.get_status.return_value["sleeping"] = True
+    registry.stop_server.return_value = {"status": "stopped", "forced": True}
+    registry.start_server.return_value = {"status": "running"}
+    monkeypatch.setattr(service, "get_server_process_registry", lambda: registry)
+
+    snapshot = service.run_backup(cfg["id"], trigger="manual")
+
+    assert snapshot["status"] == "warning"
+    assert "forcibly stopped" in snapshot["message"]
+    registry.send_command.assert_not_called()
+    registry.start_server.assert_called_once()
+
+
 def test_retention_runs_on_manual_trigger(
     backups_env, monkeypatch, tmp_path
 ):

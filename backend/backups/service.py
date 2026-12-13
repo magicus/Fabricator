@@ -419,6 +419,8 @@ def _flush_and_maybe_stop(
                 f"Failed to stop server before backup: "
                 f"{stop_result.get('message', 'unknown error')}"
             )
+        if stop_result.get("forced"):
+            warnings.append("The server was forcibly stopped. Unsaved world changes may be missing.")
         server_storage.update_server_status(server_id, "stopped")
         return True
 
