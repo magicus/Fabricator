@@ -6,6 +6,15 @@ import { CONSOLE_EVENTS, consoleEvent } from '../../utils/consoleEvents'
 import { t } from '../../i18n'
 
 const store = useServerStore()
+const commandPlaceholder = computed(() => {
+  if (store.canSendCommand) return t('console.commandPlaceholder')
+  const status = store.serverStatus.displayStatus
+  if (status === 'sleeping') return t('console.minecraftSleeping')
+  if (status === 'waiting' || status === 'blinkExited') {
+    return t('console.minecraftProcessUnavailable')
+  }
+  return t('console.serverNotRunning')
+})
 
 // Case-sensitive on purpose: Minecraft/Log4j and the JVM emit these tokens in
 // uppercase (e.g. "[Server thread/WARN]", "WARNING:"), so matching only
@@ -293,6 +302,9 @@ const onHistoryNext = () => {
 
 <template>
   <div class="console-page">
+    <p v-if="store.serverStatus.displayStatus === 'blinkExited'" class="console-page__notice" role="status">
+      {{ $t('console.blinkJvmExited', { reason: store.serverStatus.blinkJvmExit }) }}
+    </p>
     <div class="console-page__bar">
       <div class="console-page__filters" role="group" :aria-label="$t('console.levelFilter')">
         <button
@@ -367,7 +379,7 @@ const onHistoryNext = () => {
         @keydown.up.exact.prevent="onHistoryPrev"
         @keydown.down.exact.prevent="onHistoryNext"
         :disabled="!store.canSendCommand"
-        :placeholder="store.canSendCommand ? $t('console.commandPlaceholder') : $t('console.serverNotRunning')"
+        :placeholder="commandPlaceholder"
       />
       <AppButton
         type="submit"
@@ -381,6 +393,12 @@ const onHistoryNext = () => {
 </template>
 
 <style scoped>
+.console-page__notice {
+  margin: 0;
+  color: var(--warning);
+  font-size: var(--text-sm);
+}
+
 .console-page {
   flex: 1;
   min-height: 0;

@@ -18,3 +18,12 @@ test('a pending stop takes precedence over Blink runtime state', () => {
   const server = { status: 'stopping', runtime: { status: 'running', sleeping: true } }
   assert.equal(getDisplayStatus(server), 'stopping')
 })
+
+test('shows an unexpected Minecraft exit while keeping Blink power controls active', () => {
+  const server = {
+    status: 'running',
+    runtime: { status: 'running', blinkWaiting: true, blinkJvmExit: 'signal: 9 (SIGKILL)' }
+  }
+  assert.equal(getDisplayStatus(server), 'blinkExited')
+  assert.equal(getEffectiveStatus(server), 'running')
+})

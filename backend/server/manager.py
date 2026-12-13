@@ -364,11 +364,15 @@ class ServerManager:
         if not self._process:
             return
 
+        blink_run = self._blink_run
+
         def _stream(pipe, buffer: List[tuple[str, str]], is_stdout: bool):
             for line in iter(pipe.readline, ""):
                 # Detection runs on the ANSI-stripped, prefix-anchored line (the
                 # raw line stays in the buffer for the colour console viewer).
                 clean = self._ANSI_RE.sub("", line)
+                if blink_run is not None and not is_stdout:
+                    blink_run.observe_stderr(clean)
                 # Read before buffering: the reply to our own TPS probe is
                 # consumed here and kept out of the console the user reads, so
                 # a periodic poll does not scroll their log away. Runs outside
@@ -963,7 +967,15 @@ class ServerManager:
                 status["pid"] = jvm.pid
             elif not self._stopping:
                 status["blinkWaiting"] = True
-                status["message"] = "Blink is listening while the Minecraft process is unavailable"
+                exit_error = blink_run.jvm_exit_error
+                if exit_error:
+                    status["blinkJvmExit"] = exit_error
+                    status["message"] = (
+                        f"Minecraft exited unexpectedly ({exit_error}). "
+                        "Blink is still listening. Joining will trigger a fresh start."
+                    )
+                else:
+                    status["message"] = "Blink is listening while the Minecraft process is unavailable"
         elif self._process and running:
             status["pid"] = self._process.pid
         with self._lock:

@@ -55,6 +55,7 @@
   "status": {
     "sleeping": "Sleeping",
     "waiting": "Waiting for a connection",
+    "blinkExited": "Minecraft exited",
     "running": "Running",
     "stopped": "Stopped",
     "pending": "Install Required",
@@ -527,6 +528,9 @@
     "noLevelEntries": "No {level} entries.",
     "commandPlaceholder": "Type a command and press Enter…",
     "serverNotRunning": "Server not running",
+    "blinkJvmExited": "Minecraft exited unexpectedly ({reason}). Blink is still listening. Joining will trigger a fresh start.",
+    "minecraftSleeping": "Minecraft is sleeping",
+    "minecraftProcessUnavailable": "Minecraft process unavailable",
     "send": "Send",
     "commandSent": "Command sent to server",
     "commandFailed": "Failed to send console command",

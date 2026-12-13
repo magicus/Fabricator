@@ -101,6 +101,7 @@ const dotColor = (s) => {
     case 'waiting':
     case 'sleeping':   return 'var(--primary)'
     case 'installing': return 'var(--primary)'
+    case 'blinkExited':
     case 'pending':    return 'var(--warning)'
     case 'failed':     return 'var(--danger)'
     default:           return 'var(--text-disabled)'
@@ -111,7 +112,7 @@ const metaText = (s) => {
   const loader = s?.loader ? s.loader.charAt(0).toUpperCase() + s.loader.slice(1) : ''
   const version = s?.version || ''
   const raw = statusOf(s)
-  const status = raw === 'sleeping' || raw === 'waiting' ? t(`status.${raw}`) : (
+  const status = ['sleeping', 'waiting', 'blinkExited'].includes(raw) ? t(`status.${raw}`) : (
     te(`switcher.status.${raw}`) ? t(`switcher.status.${raw}`) : raw
   )
   const parts = [loader && version ? `${loader} ${version}` : loader || version, status].filter(Boolean)

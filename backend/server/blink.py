@@ -30,6 +30,12 @@ _setup_error: str | None = None
 _port_lock = threading.Lock()
 _reserved_ports: set[int] = set()
 
+# Blink 2.x reports the child exit status on stderr while its listener stays up.
+_JVM_EXIT = re.compile(
+    r"\[\d{2}:\d{2}:\d{2}\] WARN\s+blink > Server process stopped with error code \((.{1,160})\)"
+)
+_JVM_ONLINE = re.compile(r"\[\d{2}:\d{2}:\d{2}\] INFO\s+blink::monitor > Server is now online")
+
 # Enter the server's leaf before starting Blink, without preexec_fn in the
 # threaded Flask process. exec retains Popen's PID and all three console pipes.
 _ENTER_CGROUP = """\
@@ -214,6 +220,15 @@ class BlinkRun:
             binary, "--config", str(path), "start",
         ]
         self.port = port
+        self.jvm_exit_error: str | None = None
+
+    def observe_stderr(self, line: str) -> None:
+        line = line.rstrip("\r\n")
+        exit_match = _JVM_EXIT.fullmatch(line)
+        if exit_match:
+            self.jvm_exit_error = exit_match[1]
+        elif self.jvm_exit_error and _JVM_ONLINE.fullmatch(line):
+            self.jvm_exit_error = None
 
     def populated(self) -> bool:
         return "populated 1" in (self.group / "cgroup.events").read_text().splitlines()

@@ -409,6 +409,7 @@ export const useServerStore = defineStore('server', () => {
       // install thread is actively running.
       status: pickEffectiveStatus(server.value),
       displayStatus: getDisplayStatus(server.value),
+      blinkJvmExit: server.value?.runtime?.blinkJvmExit,
       uptime: server.value?.runtime?.uptime || '—',
       version: server.value?.version || '—',
       loader: loaderName,
@@ -485,6 +486,7 @@ export const useServerStore = defineStore('server', () => {
     const s = serverStatus.value.displayStatus
     if (s === 'sleeping') return t('status.sleeping')
     if (s === 'waiting') return t('status.waiting')
+    if (s === 'blinkExited') return t('status.blinkExited')
     if (s === 'running') return t('status.running')
     if (s === 'stopped') return t('status.stopped')
     if (s === 'pending') return t('status.pending')

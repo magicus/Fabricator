@@ -77,7 +77,7 @@ def test_properties_preflight_refuses_invalid_utf8_and_missing_symlink_target(tm
 def test_proxy_without_a_jvm_can_be_stopped_and_has_no_jvm_metrics(monkeypatch):
     manager = ServerManager(cwd=".", command=["java"])
     manager._process = Mock(poll=lambda: None)
-    manager._blink_run = Mock(port=35571)
+    manager._blink_run = Mock(port=35571, jvm_exit_error=None)
     monkeypatch.setattr(manager, "_get_psutil_process", lambda: None)
 
     status = manager.status()
@@ -85,9 +85,31 @@ def test_proxy_without_a_jvm_can_be_stopped_and_has_no_jvm_metrics(monkeypatch):
     assert status["status"] == "running"
     assert status["blinkWaiting"] is True
     assert status["sleeping"] is False
+    assert "blinkJvmExit" not in status
     assert "pid" not in status
     assert "ram" not in status
     assert manager.send_command("list")["success"] is False
+
+
+def test_blink_reports_an_unexpected_jvm_exit_until_minecraft_recovers(monkeypatch):
+    manager = ServerManager(cwd=".", command=["java"])
+    manager._process = Mock(poll=lambda: None)
+    run = blink.BlinkRun.__new__(blink.BlinkRun)
+    run.port = 35571
+    run.jvm_exit_error = None
+    manager._blink_run = run
+    monkeypatch.setattr(manager, "_get_psutil_process", lambda: None)
+
+    run.observe_stderr("[23:22:25] WARN  blink > Server process stopped with error code (signal: 9 (SIGKILL))\n")
+    status = manager.status()
+    assert status["status"] == "running"
+    assert status["blinkWaiting"] is True
+    assert status["blinkJvmExit"] == "signal: 9 (SIGKILL)"
+    assert "fresh start" in status["message"]
+
+    run.observe_stderr("[23:22:31] INFO  blink::monitor > Server is now online\n")
+    assert run.jvm_exit_error is None
+    assert "blinkJvmExit" not in manager.status()
 
 
 @pytest.fixture

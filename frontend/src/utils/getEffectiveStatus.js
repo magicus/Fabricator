@@ -43,7 +43,7 @@ export function getDisplayStatus(server) {
   const status = getEffectiveStatus(server)
   if (status === 'running') {
     if (server?.runtime?.sleeping) return 'sleeping'
-    if (server?.runtime?.blinkWaiting) return 'waiting'
+    if (server?.runtime?.blinkWaiting) return server.runtime.blinkJvmExit ? 'blinkExited' : 'waiting'
   }
   return status
 }
