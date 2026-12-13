@@ -1791,8 +1791,9 @@ def set_server_autostart(server_id, server):
 @require_server
 @with_server_lock
 def delete_server_route(server_id, server):
-    # Stop running process if needed
-    _registry().stop_server(server_id)
+    outcome = _registry().stop_server(server_id)
+    if outcome.get('status') != 'stopped':
+        return jsonify({'error': outcome.get('message') or 'The server is still running'}), 409
 
     # Resolve install path to clean up files
     install_path = None

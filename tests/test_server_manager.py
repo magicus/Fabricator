@@ -63,6 +63,42 @@ def test_start_refused_while_stop_is_draining():
     assert _wait(lambda: mgr._stopping is False)
 
 
+def test_second_blink_stop_waits_for_the_server_cgroup_to_drain(monkeypatch):
+    mgr = ServerManager(cwd=".", command=["java"])
+    draining = threading.Event()
+    release = threading.Event()
+    results = []
+
+    class Run:
+        def populated(self):
+            return True
+
+    mgr._blink_run = Run()
+
+    def stop_blink(_proc):
+        draining.set()
+        assert release.wait(3)
+        mgr._blink_run = None
+        return {"status": "stopped"}
+
+    monkeypatch.setattr(mgr, "_stop_blink", stop_blink)
+    first = threading.Thread(target=lambda: results.append(mgr.stop()))
+    second = threading.Thread(target=lambda: results.append(mgr.stop()))
+    first.start()
+    try:
+        assert draining.wait(3)
+        assert mgr.is_running
+        assert mgr.start()["stopping"] is True
+        second.start()
+        assert not _wait(lambda: bool(results), timeout=0.1)
+    finally:
+        release.set()
+        first.join(3)
+        if second.ident is not None:
+            second.join(3)
+    assert [result["status"] for result in results] == ["stopped", "stopped"]
+
+
 def test_wait_for_log_matches_after_buffer_saturation():
     mgr = ServerManager(cwd=".", command=["true"])
     n = ServerManager.MAX_LOG_LINES

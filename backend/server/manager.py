@@ -192,6 +192,7 @@ class ServerManager:
         # then, since a command sent mid-load only produces an error line.
         self._ready_event = threading.Event()
         self._lock = threading.Lock()
+        self._stop_lock = threading.Lock()
         # True only while stop() is draining a still-alive process. stop()
         # releases the lock during the drain (so stream threads can log shutdown
         # lines), which makes is_running briefly read False even though the JVM
@@ -720,9 +721,6 @@ class ServerManager:
                 if self._pre_start_cancelled:
                     self._append_stdout("[pre-start] Pre-start command was cancelled\n")
                     return {"status": "stopped", "message": "Pre-start command was cancelled"}
-            if self.is_running:
-                return {"status": "running", "message": "Server is already running"}
-
             if self._stopping:
                 # A stop() is draining a still-alive JVM (is_running reads False
                 # only because self._process was cleared). Launching now would
@@ -734,6 +732,9 @@ class ServerManager:
                     "stopping": True,
                     "message": "Server is still stopping; wait for it to fully stop before starting again",
                 }
+
+            if self.is_running:
+                return {"status": "running", "message": "Server is already running"}
 
             command_to_run = self.command
 
@@ -795,6 +796,12 @@ class ServerManager:
 
     def stop(self) -> dict:
         """Stop the server process if it is running, or cancel its pre-start."""
+        # A concurrent restore, delete, or panel shutdown must wait for an
+        # in-progress stop instead of mistaking a detached process for a stop.
+        with self._stop_lock:
+            return self._stop()
+
+    def _stop(self) -> dict:
         with self._lock:
             cancelling = self._pre_starting
             if cancelling:
@@ -915,7 +922,7 @@ class ServerManager:
         if process and process.poll() is None:
             return True
         run = self._blink_run
-        if run is not None and not self._stopping:
+        if run is not None:
             try:
                 return run.populated()
             except FileNotFoundError:
