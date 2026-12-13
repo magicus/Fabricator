@@ -95,9 +95,15 @@ const markMissing = (s) => missingIcons.value.add(store.iconUrlFor(s.id))
 // Rows without an icon keep its space while any row has one, so names line up.
 const anyIcon = computed(() => orderedServers.value.some((s) => iconFor(s)))
 
+const displayStatusOf = (s) => {
+  const status = statusOf(s)
+  return status === 'running' && s?.runtime?.sleeping ? 'sleeping' : status
+}
+
 const dotColor = (s) => {
-  switch (statusOf(s)) {
+  switch (displayStatusOf(s)) {
     case 'running':    return 'var(--success)'
+    case 'sleeping':   return 'var(--primary)'
     case 'installing': return 'var(--primary)'
     case 'pending':    return 'var(--warning)'
     case 'failed':     return 'var(--danger)'
@@ -108,8 +114,10 @@ const dotColor = (s) => {
 const metaText = (s) => {
   const loader = s?.loader ? s.loader.charAt(0).toUpperCase() + s.loader.slice(1) : ''
   const version = s?.version || ''
-  const raw = statusOf(s)
-  const status = te(`switcher.status.${raw}`) ? t(`switcher.status.${raw}`) : raw
+  const raw = displayStatusOf(s)
+  const status = raw === 'sleeping' ? t('status.sleeping') : (
+    te(`switcher.status.${raw}`) ? t(`switcher.status.${raw}`) : raw
+  )
   const parts = [loader && version ? `${loader} ${version}` : loader || version, status].filter(Boolean)
   return parts.join(' · ')
 }

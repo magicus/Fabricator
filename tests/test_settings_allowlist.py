@@ -238,6 +238,12 @@ def test_the_full_ui_payload_is_accepted(client, app, tmp_servers_root):
 
 def _sample_value(field: str):
     """A type-plausible value for one settings field."""
+    if field == "blinkEnabled":
+        return False
+    if field == "blinkSleepSeconds":
+        return 60
+    if field == "blinkBackendPort":
+        return None
     if field in {"javaPath", "jvmArgs"}:
         return ""  # empty clears the override; any path would have to exist
     if field == "memoryUnit":

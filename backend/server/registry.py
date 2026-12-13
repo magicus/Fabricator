@@ -10,7 +10,7 @@ from typing import Dict, Optional
 
 from backend.core.config import get_config
 from backend.managed import ManagedConfigError, is_managed, managed_memory_gb
-from backend.server import java_manager
+from backend.server import blink, java_manager, storage
 from backend.server.java_compat import max_java_for
 from backend.server.jvm_args import parse_jvm_args
 from backend.server.manager import ServerManager
@@ -281,6 +281,35 @@ class ServerProcessRegistry:
         server: Dict[str, object],
         required_java_major: Optional[int] = None
     ) -> Dict[str, object]:
+        launch_options = {}
+        if server.get('blinkEnabled'):
+            reason = blink.unavailable_reason()
+            if is_managed():
+                reason = 'Blink is unavailable in managed mode'
+            elif server.get('loader') not in blink.SUPPORTED_LOADERS:
+                reason = 'Blink is unavailable for this server loader'
+            if reason:
+                return {
+                    'status': 'stopped',
+                    'message': reason,
+                }
+            used_ports = set()
+            for record in storage.get_all_servers():
+                ports = [record.get('port', 25565)]
+                if record.get('blinkEnabled') and record.get('id') != server.get('id'):
+                    ports.append(record.get('blinkBackendPort'))
+                if record.get('enableRcon'):
+                    ports.append(record.get('rconPort', 25575))
+                for port in ports:
+                    try:
+                        used_ports.add(int(port))
+                    except (TypeError, ValueError):
+                        continue
+            try:
+                used_ports.add(int(server.get('port', 25565)))
+            except (TypeError, ValueError):
+                return {'status': 'stopped', 'message': 'Invalid public Blink port'}
+            launch_options = {'blink_server': server, 'blink_excluded_ports': used_ports}
         try:
             manager = self._get_or_create_manager(server)
             # Rebuild command so a freshly-installed managed Java is picked up
@@ -309,6 +338,7 @@ class ServerProcessRegistry:
             # Managed mode owns the launch; the settings route refuses this
             # field there, and a record that predates the switch is not trusted.
             pre_start_command='' if is_managed() else str(server.get('preStartCommand') or '').strip(),
+            **launch_options,
         )
         if result.get('status') == 'running':
             server_id = str(server['id'])

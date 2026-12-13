@@ -53,6 +53,7 @@
     "networkShort": "Network error"
   },
   "status": {
+    "sleeping": "Sleeping",
     "running": "Running",
     "stopped": "Stopped",
     "pending": "Install Required",
@@ -1274,6 +1275,15 @@
     "revokeMessage": "Revoke this token? Any client using it stops working immediately."
   },
   "properties": {
+    "blink": {
+      "title": "Automatic sleep",
+      "enabled": "Enable Blink",
+      "hint": "Save and suspend the server when it is empty. A player joining wakes it up.",
+      "delay": "Idle delay (seconds)",
+      "port": "Internal TCP port",
+      "portHint": "Used only between Blink and Minecraft. Players continue to use the server port.",
+      "automatic": "Automatic"
+    },
     "upgrade": {
       "title": "Minecraft version upgrade",
       "targetLabel": "Target Minecraft version",

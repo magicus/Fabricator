@@ -240,6 +240,48 @@ sudo systemctl restart fabricator
 
 </details>
 
+### Automatic server sleep with Blink
+
+On a native Linux installation, [Blink](https://github.com/kylianxdev/blinkmc)
+can save and suspend an empty server and resume the same Java process when a
+player joins. Enable it per server. Fabricator still manages the Java version,
+JVM arguments, console, logs and server power controls.
+
+1. Install the standalone Blink 2.3.0 executable for your platform, for
+   example at `/usr/local/bin/blink`. Keep the executable outside directories
+   writable by the Fabricator service user.
+2. Set `FABRICATOR_BLINK_EXECUTABLE=/usr/local/bin/blink` in the Fabricator
+   service environment. Use `sudo systemctl edit fabricator` to create a
+   drop-in with the following settings.
+
+   ```ini
+   [Service]
+   Delegate=memory
+   KillMode=mixed
+   TimeoutStopSec=60s
+   ```
+
+3. Restart Fabricator. Open a stopped server's settings, find **Automatic
+   sleep**, and enable Blink. Set the idle delay and optionally a fixed internal
+   TCP port. The existing server address and game port become Blink's listener.
+   The Java listener uses loopback. Restart or stop the instance from Fabricator
+   even when it is sleeping.
+
+The option requires cgroup v2 with the memory controller delegated to the
+Fabricator service, including a writable `memory.reclaim` in the child cgroup.
+A usable swap device or file lets Blink reclaim anonymous JVM memory. When
+enabled by the Linux host, zswap can cache those pages in compressed RAM.
+Each Blink-managed instance has a separate cgroup containing its proxy and JVM.
+
+This integration covers Vanilla, Fabric, Quilt, Forge and NeoForge on native
+Linux. Minecraft Query uses UDP and must be disabled when using Blink.
+Minecraft sees connections from the proxy, so IP-based features inside the
+game server see the proxy address. Joining is the wake action. Console commands
+and live JVM diagnostics are available while the JVM is awake. Blink requests a
+world save before freezing and waits up to 30 seconds for confirmation. Use the
+backup configuration's shutdown option to keep the server stopped while its
+files are copied.
+
 ### Authentication
 
 The management panel requires a login by default. On **first boot** (no

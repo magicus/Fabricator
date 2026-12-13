@@ -388,7 +388,11 @@ def _flush_and_maybe_stop(
     runtime = registry.get_status(server_id) or {}
     running = runtime.get("status") == "running"
 
-    if running and cfg.get("flush", True):
+    sleeping = runtime.get("sleeping", False)
+    if running and sleeping and cfg.get("flush", True) and not cfg.get("shutdown", False):
+        warnings.append("Skipped live flush while the server was sleeping; use shutdown to stop before copying")
+
+    if running and not sleeping and cfg.get("flush", True):
         progress.update(job_id, phase="flushing")
         send_result = registry.send_command(server_id, "save-all flush")
         if send_result.get("success"):

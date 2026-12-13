@@ -23,7 +23,7 @@ from backend.modrinth import modmeta  # noqa: F401  (re-exported for tests)
 from backend.modrinth.client import ModrinthClient
 from backend.server.manager import ServerManager
 from backend.server.registry import get_server_process_registry
-from backend.server import storage
+from backend.server import blink, storage
 from backend.server import install_progress
 from backend.server import importer as server_importer
 from backend.server import upgrade as upgrade_service
@@ -100,6 +100,14 @@ def _registry():
     return get_server_process_registry()
 
 
+def _blink_available(server: dict) -> bool:
+    return (
+        not is_managed()
+        and server.get('loader') in blink.SUPPORTED_LOADERS
+        and blink.unavailable_reason() is None
+    )
+
+
 @lru_cache(maxsize=8)
 def _loader_meta_dir(loader: str):
     """Lazy, cached accessor for a per-loader meta staging temp dir."""
@@ -150,6 +158,8 @@ def _augment_with_runtime(server: dict) -> dict:
             if updated:
                 augmented = dict(updated)
                 augmented['runtime'] = runtime
+    if _blink_available(server):
+        augmented['blinkAvailable'] = True
     return augmented
 
 
@@ -466,6 +476,10 @@ def _write_server_properties(server: dict) -> tuple[bool, str | None]:
         return False, str(exc)
 
     properties = _build_server_properties(server)
+    if server.get('blinkEnabled'):
+        # Vanilla's own empty pause can suspend console
+        # commands before Blink has had a chance to save the world.
+        properties['pause-when-empty-seconds'] = 0
     props_path = install_path / 'server.properties'
     lines = [
         '# Fabricator server properties',
@@ -542,6 +556,7 @@ def _java_compat_payload(mc_version: str) -> dict:
 _SETTINGS_RECORD_FIELDS = frozenset({
     'name', 'memory', 'memoryMin', 'memoryUnit', 'javaPath', 'jvmArgs',
     'preStartCommand',
+    'blinkEnabled', 'blinkSleepSeconds', 'blinkBackendPort',
 })
 
 _SETTINGS_PROPERTY_FIELDS = frozenset({
@@ -577,6 +592,7 @@ SETTABLE_SETTINGS_FIELDS = _SETTINGS_RECORD_FIELDS | _SETTINGS_PROPERTY_FIELDS
 _SETTINGS_IGNORED_ECHO_FIELDS = frozenset({
     'id', 'createdAt', 'updatedAt', 'runtime',
     'javaCompatibility', 'javaRequirement',
+    'blinkAvailable',
 })
 
 _MIN_PORT = 1
@@ -682,16 +698,59 @@ def _port_taken_by_other(port: int, servers: list, exclude_id=None) -> bool:
     unparseable is treated as not-a-conflict — it cannot bind anything anyway,
     and refusing a create because of an unrelated corrupt record would be worse.
     """
+    if blink.is_backend_port_reserved(port):
+        return True
     for server in servers:
         if exclude_id is not None and server.get('id') == exclude_id:
             continue
-        try:
-            existing = _coerce_port(server.get('port', 25565))
-        except ValueError:
-            continue
-        if existing == port:
-            return True
+        ports = [server.get('port', 25565)]
+        if server.get('blinkEnabled'):
+            ports.append(server.get('blinkBackendPort'))
+        for value in ports:
+            try:
+                if _coerce_port(value) == port:
+                    return True
+            except ValueError:
+                continue
     return False
+
+
+def _validate_blink_settings(server: dict, data: dict, records: list) -> str | None:
+    if 'blinkEnabled' in data and not isinstance(data['blinkEnabled'], bool):
+        return 'Blink enabled must be a boolean'
+    if 'blinkSleepSeconds' in data:
+        delay = data['blinkSleepSeconds']
+        if type(delay) is not int or not 1 <= delay <= blink.MAX_SLEEP_SECONDS:
+            return f'Blink sleep delay must be an integer from 1 to {blink.MAX_SLEEP_SECONDS}'
+    if 'blinkBackendPort' in data and data['blinkBackendPort'] in (None, ''):
+        data['blinkBackendPort'] = None
+    elif 'blinkBackendPort' in data:
+        try:
+            data['blinkBackendPort'] = _coerce_port(data['blinkBackendPort'])
+        except ValueError:
+            return 'Invalid Blink backend port'
+
+    effective = {**server, **data}
+    if not effective.get('blinkEnabled'):
+        return None
+    if is_managed() or effective.get('loader') not in blink.SUPPORTED_LOADERS:
+        return 'Blink is unavailable for this server'
+    reason = blink.unavailable_reason()
+    if reason:
+        return reason
+    if effective.get('enableQuery'):
+        return 'Disable Minecraft Query before enabling Blink'
+    try:
+        blink.public_address(effective)
+        backend = effective.get('blinkBackendPort')
+        if backend is not None and (
+            backend == _coerce_port(effective.get('port', 25565))
+            or _port_taken_by_other(backend, records, exclude_id=server.get('id'))
+        ):
+            return 'The Blink backend port is already assigned'
+    except (TypeError, ValueError):
+        return 'Blink requires a valid IP bind address and port'
+    return None
 
 
 def _normalize_launch_overrides(data: dict) -> str | None:
@@ -1654,9 +1713,8 @@ def update_server_settings(server_id, server):
     error = _normalize_port(data)
     if error:
         return jsonify({'error': error}), 400
-    if 'port' in data and _port_taken_by_other(
-        data['port'], storage.get_all_servers(), exclude_id=server_id
-    ):
+    records = storage.get_all_servers()
+    if 'port' in data and _port_taken_by_other(data['port'], records, exclude_id=server_id):
         return jsonify({
             'error': f"Port {data['port']} is already in use by another server"
         }), 400
@@ -1675,8 +1733,14 @@ def update_server_settings(server_id, server):
         }), 400
 
     runtime_status = _registry().get_status(server_id)
-    if runtime_status.get('status') == 'running':
+    if runtime_status.get('status') == 'running' or (
+        server.get('blinkEnabled') and server.get('status') == 'stopping'
+    ):
         return jsonify({'error': 'Stop the server before changing settings'}), 409
+
+    error = _validate_blink_settings(server, data, records)
+    if error:
+        return jsonify({'error': error}), 400
 
     server = storage.update_server(server_id, data)
 
@@ -1689,6 +1753,8 @@ def update_server_settings(server_id, server):
 
     _registry().invalidate(server_id)
 
+    if _blink_available(server):
+        server['blinkAvailable'] = True
     return jsonify(server)
 
 
@@ -2289,11 +2355,12 @@ def stop_server_by_id(server_id, server):
             result = _registry().stop_server(server_id)
             storage.update_server_status(server_id, result.get('status', 'stopped'))
         except Exception:
-            # Never leave the persisted status stuck at 'stopping' — the manager
-            # clears its own _stopping flag in stop()'s finally, so the JVM is
-            # gone regardless; a stuck 'stopping' would otherwise mislead the UI.
             logger.exception("Stop worker for server %s failed", server_id)
-            storage.update_server_status(server_id, 'stopped')
+            status = (
+                _registry().get_status(server_id).get('status', 'stopped')
+                if server.get('blinkEnabled') else 'stopped'
+            )
+            storage.update_server_status(server_id, status)
 
     threading.Thread(target=_stop_worker, daemon=True).start()
 

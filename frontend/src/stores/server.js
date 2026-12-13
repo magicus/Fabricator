@@ -253,6 +253,11 @@ export const useServerStore = defineStore('server', () => {
     javaPath: data.javaPath || '',
     jvmArgs: data.jvmArgs || '',
     preStartCommand: data.preStartCommand || '',
+    ...(data.blinkAvailable || data.blinkEnabled ? {
+      blinkEnabled: data.blinkEnabled === true,
+      blinkSleepSeconds: data.blinkSleepSeconds ?? 60,
+      blinkBackendPort: data.blinkBackendPort ?? null
+    } : {}),
     levelName: data.levelName || 'world',
     levelType: data.levelType || 'default',
     seed: data.seed || '',
@@ -403,6 +408,7 @@ export const useServerStore = defineStore('server', () => {
       // authoritative — picking runtime would display "stopped" while an
       // install thread is actively running.
       status: pickEffectiveStatus(server.value),
+      sleeping: server.value?.runtime?.sleeping === true,
       uptime: server.value?.runtime?.uptime || '—',
       version: server.value?.version || '—',
       loader: loaderName,
@@ -477,6 +483,7 @@ export const useServerStore = defineStore('server', () => {
 
   const statusLabel = computed(() => {
     const s = serverStatus.value.status
+    if (s === 'running' && serverStatus.value.sleeping) return t('status.sleeping')
     if (s === 'running') return t('status.running')
     if (s === 'stopped') return t('status.stopped')
     if (s === 'pending') return t('status.pending')
@@ -499,7 +506,9 @@ export const useServerStore = defineStore('server', () => {
 
   const isInstalling = computed(() => installLoading.value || modpackInstalling.value)
 
-  const canSendCommand = computed(() => serverStatus.value.status === 'running' && !!server.value)
+  const canSendCommand = computed(() =>
+    serverStatus.value.status === 'running' && !serverStatus.value.sleeping && !!server.value
+  )
 
   // Description for the missing-mods confirm modal. Computed (not a function)
   // so the template binding stays reactive when missingModsReport changes.

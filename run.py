@@ -172,7 +172,9 @@ def main() -> None:
     _load_system_env()
 
     from backend.core import create_app, get_config
+    from backend.server import blink
 
+    blink.initialize()
     app = create_app()
     config = get_config()
 

@@ -1328,6 +1328,46 @@ const onReset = () => {
       </FormField>
     </Panel>
 
+    <Panel v-if="!auth.managed && (store.server?.blinkAvailable || store.server?.blinkEnabled)" :title="$t('properties.blink.title')">
+      <ToggleRow
+        v-model="store.serverSettings.blinkEnabled"
+        :label="$t('properties.blink.enabled')"
+        :hint="$t('properties.blink.hint')"
+        :disabled="!store.canEditSettings || (!store.server?.blinkAvailable && !store.serverSettings.blinkEnabled)"
+      />
+      <div v-if="store.serverSettings.blinkEnabled" class="settings-page__grid">
+        <FormField :label="$t('properties.blink.delay')">
+          <template #default="{ id, describedBy }">
+            <input
+              :id="id"
+              v-model.number="store.serverSettings.blinkSleepSeconds"
+              :aria-describedby="describedBy"
+              :disabled="!store.canEditSettings"
+              class="settings-page__input"
+              type="number"
+              min="1"
+              max="86400"
+            />
+          </template>
+        </FormField>
+        <FormField :label="$t('properties.blink.port')" :hint="$t('properties.blink.portHint')">
+          <template #default="{ id, describedBy }">
+            <input
+              :id="id"
+              v-model.number="store.serverSettings.blinkBackendPort"
+              :aria-describedby="describedBy"
+              :disabled="!store.canEditSettings"
+              :placeholder="$t('properties.blink.automatic')"
+              class="settings-page__input"
+              type="number"
+              min="1"
+              max="65535"
+            />
+          </template>
+        </FormField>
+      </div>
+    </Panel>
+
     <Panel :title="$t('properties.performance.title')">
       <div class="settings-page__notice settings-page__notice--info">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">

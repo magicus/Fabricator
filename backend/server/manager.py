@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Iterable, List, Optional
 
+from backend.server import blink
 from backend.server import tps as tps_probe
 from backend.utils import platform as platform_utils
 from backend.utils.java import parse_java_major
@@ -134,6 +135,7 @@ class ServerManager:
         )
         self.cwd = cwd
         self._process: Optional[subprocess.Popen] = None
+        self._blink_run: blink.BlinkRun | None = None
         self._ps_process: Optional["psutil.Process"] = None  # type: ignore[name-defined]
         self._jvm_memory_stats: Optional[JvmMemoryStats] = None
         self._jvm_memory_stats_at: Optional[float] = None
@@ -495,11 +497,16 @@ class ServerManager:
         while not self._tps_stop.wait(self.TPS_SAMPLE_INTERVAL_SEC):
             if not self.is_running:
                 return
+            if self._blink_run is not None and not self._blink_console_available():
+                misses = 0
+                continue
 
             self._tps_response.clear()
             self._tps_pending_until = time.monotonic() + self.TPS_RESPONSE_TIMEOUT_SEC
             result = self.send_command(probe.command)
             if not result.get("success"):
+                if self._blink_run is not None and not self._blink_console_available():
+                    continue
                 # Process gone or stdin closed; there is nothing left to ask.
                 return
 
@@ -561,6 +568,7 @@ class ServerManager:
                 stdout_tail = "".join(text for _, text in self._stdout_buffer[-10:])
                 stderr_tail = "".join(text for _, text in self._stderr_buffer[-10:])
                 self._process = None
+                self._close_blink_run()
                 error_message = f"Server process exited immediately (code {exit_code})."
                 if stdout_tail:
                     error_message += f" stdout: {stdout_tail.strip()}"
@@ -569,9 +577,21 @@ class ServerManager:
                 return False, error_message
 
             self._start_tps_sampler()
+            if self._blink_run is not None:
+                threading.Thread(
+                    target=self._watch_blink_exit,
+                    args=(self._process, self._blink_run),
+                    name="blink-exit",
+                    daemon=True,
+                ).start()
             return True, "Server started"
         except Exception as exc:
             logger.exception("Failed to start server process")
+            if self._blink_run is not None:
+                try:
+                    self._close_blink_run()
+                except OSError:
+                    logger.exception("Failed to clean up Blink after a launch error")
             self._process = None
             return False, f"Failed to start server: {exc}"
 
@@ -678,7 +698,14 @@ class ServerManager:
                 with self._lock:
                     self._pre_starting = False
 
-    def start(self, required_java_major: Optional[int] = None, pre_start_command: str = "") -> dict:
+    def start(
+        self,
+        required_java_major: Optional[int] = None,
+        pre_start_command: str = "",
+        *,
+        blink_server: dict | None = None,
+        blink_excluded_ports: set[int] | None = None,
+    ) -> dict:
         """Start the server process if it is not already running."""
         if pre_start_command:
             refused = self._run_pre_start(pre_start_command)
@@ -742,7 +769,17 @@ class ServerManager:
                 }
 
             command_to_run = self._with_unsafe_suppression(command_to_run, detected_java)
-            started, message = self._spawn_process(command_to_run, new_run=not pre_start_command)
+            launch_command = command_to_run
+            if blink_server is not None:
+                try:
+                    self._close_blink_run()
+                    self._blink_run = blink.BlinkRun(
+                        blink_server, self.cwd, command_to_run, blink_excluded_ports or set()
+                    )
+                except (OSError, ValueError) as exc:
+                    return {"status": "stopped", "message": f"Could not start Blink: {exc}"}
+                launch_command = self._blink_run.command
+            started, message = self._spawn_process(launch_command, new_run=not pre_start_command)
             status = "running" if started else "stopped"
             combined_message = message
             if started:
@@ -770,7 +807,7 @@ class ServerManager:
             return {"status": "stopped", "message": "Pre-start command cancelled"}
 
         with self._lock:
-            if not self.is_running or not self._process:
+            if not self.is_running:
                 return {"status": "stopped", "message": "Server is not running"}
 
             proc = self._process
@@ -800,6 +837,8 @@ class ServerManager:
         # Lock released so stream threads can still acquire it while draining
         # shutdown log lines (e.g. player-disconnect events logged on shutdown).
         try:
+            if self._blink_run is not None:
+                return self._stop_blink(proc)
             if proc.stdin and not proc.stdin.closed:
                 try:
                     proc.stdin.write("stop\n")
@@ -833,9 +872,55 @@ class ServerManager:
 
         return {"status": "stopped", "message": "Server stopped"}
 
+    def _stop_blink(self, proc: subprocess.Popen | None) -> dict:
+        try:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()  # Blink resumes a frozen JVM before sending stop.
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    logger.warning("Blink shut down too slowly in %s, killing its cgroup", self.cwd)
+            self._close_blink_run()
+            if proc is not None:
+                proc.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("Could not stop Blink in %s: %s", self.cwd, exc)
+            return {"status": "running", "message": f"Could not stop Blink: {exc}"}
+        return {"status": "stopped", "message": "Server stopped"}
+
+    def _watch_blink_exit(self, proc: subprocess.Popen, run: blink.BlinkRun) -> None:
+        proc.wait()
+        with self._lock:
+            # stop() takes over cleanup after it unpublishes this process.
+            if self._process is proc and self._blink_run is run:
+                try:
+                    self._close_blink_run()
+                except OSError:
+                    logger.exception("Could not clean up the Blink cgroup in %s", self.cwd)
+
+    def _close_blink_run(self) -> None:
+        run = self._blink_run
+        if run is None:
+            return
+        run.kill()
+        deadline = time.monotonic() + 5
+        while run.populated() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        run.close()
+        self._blink_run = None
+
     @property
     def is_running(self) -> bool:
-        return bool(self._process and self._process.poll() is None)
+        process = self._process
+        if process and process.poll() is None:
+            return True
+        run = self._blink_run
+        if run is not None and not self._stopping:
+            try:
+                return run.populated()
+            except FileNotFoundError:
+                pass
+        return False
 
     @property
     def is_stopping(self) -> bool:
@@ -858,10 +943,17 @@ class ServerManager:
             cores = psutil.cpu_count() if psutil else None
             if cores:
                 status["cpuCores"] = cores
-        if self._process and running:
+        blink_run = self._blink_run
+        if blink_run is not None and running:
+            jvm = self._get_psutil_process()
+            status["sleeping"] = self._blink_jvm_is_stopped(jvm)
+            status["blinkBackendPort"] = blink_run.port
+            if jvm is not None:
+                status["pid"] = jvm.pid
+        elif self._process and running:
             status["pid"] = self._process.pid
         with self._lock:
-            if not running:
+            if not running or status.get("sleeping") or (blink_run is not None and "pid" not in status):
                 self._players.clear()
             status["players"] = {"online": len(self._players)}
             tps_value = self._tps
@@ -875,6 +967,7 @@ class ServerManager:
             # that stopped updating still reads as "the server is fine".
             if (
                 tps_value is not None
+                and not status.get("sleeping")
                 and tps_at
                 and (time.monotonic() - tps_at) <= self.TPS_STALE_AFTER_SEC
             ):
@@ -993,6 +1086,8 @@ class ServerManager:
         with self._lock:
             if not self.is_running or not self._process:
                 return {"success": False, "message": "Server is not running"}
+            if self._blink_run is not None and not self._blink_console_available():
+                return {"success": False, "message": "Minecraft is sleeping or starting"}
 
             stdin = self._process.stdin
             if not stdin or stdin.closed:
@@ -1011,20 +1106,58 @@ class ServerManager:
         return {"success": True, "message": "Command sent"}
 
     def _get_psutil_process(self):
-        if not psutil or not self.is_running or not self._process:
+        process = self._process
+        if not psutil or process is None or process.poll() is not None:
             self._ps_process = None
             return None
 
-        if self._ps_process and self._ps_process.pid == self._process.pid:
+        blink_run = self._blink_run
+        if blink_run is not None:
+            if self._ps_process is not None and self._ps_process.is_running():
+                return self._ps_process
+            self._ps_process = None
+            self._jvm_memory_stats = None
+            self._jvm_memory_stats_at = None
+            try:
+                for pid in blink_run.pids():
+                    if pid == process.pid:
+                        continue
+                    try:
+                        child = psutil.Process(pid)
+                        if child.ppid() == process.pid and os.path.basename(child.exe()) == "java":
+                            child.cpu_percent(interval=None)
+                            self._ps_process = child
+                            break
+                    except psutil.Error:
+                        continue
+            except FileNotFoundError:
+                pass
+            return self._ps_process
+
+        if self._ps_process and self._ps_process.pid == process.pid:
             return self._ps_process
 
         try:
-            ps = psutil.Process(self._process.pid)
+            ps = psutil.Process(process.pid)
             ps.cpu_percent(interval=None)  # Prime the baseline; first call always returns 0.0
             self._ps_process = ps
         except (psutil.Error, ProcessLookupError):  # pragma: no cover - psutil errors
             self._ps_process = None
         return self._ps_process
+
+    @staticmethod
+    def _blink_jvm_is_stopped(jvm) -> bool:
+        try:
+            return jvm is not None and jvm.status() == psutil.STATUS_STOPPED
+        except psutil.Error:
+            return False
+
+    def _blink_console_available(self) -> bool:
+        jvm = self._get_psutil_process()
+        try:
+            return jvm is not None and jvm.status() not in (psutil.STATUS_STOPPED, psutil.STATUS_ZOMBIE)
+        except psutil.Error:
+            return False
 
     def _get_rss_usage_bytes(self) -> Optional[int]:
         process = self._get_psutil_process()
@@ -1262,6 +1395,8 @@ Collection set:
             self._jvm_memory_stats = None
             self._jvm_memory_stats_at = None
             return None
+        if self._blink_run is not None and not self._blink_console_available():
+            return None
 
         now = time.monotonic()
 
@@ -1287,11 +1422,14 @@ Collection set:
         if not jcmd:
             return None
 
+        target = self._get_psutil_process() if self._blink_run is not None else self._process
+        if target is None:
+            return None
         try:
             result = subprocess.run(
                 [
                     jcmd,
-                    str(self._process.pid),
+                    str(target.pid),
                     "GC.heap_info",
                 ],
                 capture_output=True,

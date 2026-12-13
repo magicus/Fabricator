@@ -1,0 +1,106 @@
+from importlib import import_module
+import shlex
+import socket
+import tomllib
+
+import pytest
+
+from backend.server import blink
+
+
+def test_config_keeps_java_arguments_and_uses_absolute_server_directory(tmp_path):
+    cwd = tmp_path / "Créate server"
+    command = ["/opt/Java Runtime/bin/java", "-Dexample=it's a value", "@loader/unix_args.txt", "nogui"]
+    config = tomllib.loads(blink.config_text(
+        {"port": 25571, "serverIp": "::1", "blinkSleepSeconds": 30},
+        str(cwd), command, 35571,
+    ))
+
+    assert shlex.split(config["server"]["command"]) == command
+    assert config["server"]["directory"] == str(cwd.resolve())
+    assert config["public"]["address"] == "[::1]:25571"
+    assert config["server"]["address"] == "127.0.0.1:35571"
+    assert config["server"]["freeze_process"] is True
+    assert config["server"]["save_before_freeze"] is True
+    assert config["time"]["sleep_after"] == 30
+    assert config["advanced"]["usage_stats"] is False
+
+
+def test_automatic_port_is_free_and_busy_explicit_port_is_rejected():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        busy = sock.getsockname()[1]
+        assert blink.backend_port({busy}) != busy
+        with pytest.raises(blink.BlinkError, match="Could not bind"):
+            blink.backend_port(set(), busy)
+
+
+@pytest.fixture
+def server(client):
+    from backend.server import storage
+
+    return storage.create_server({
+        "name": "Test server",
+        "loader": "vanilla",
+        "version": "1.21.1",
+        "port": 25571,
+        "pauseWhenEmptySeconds": 42,
+    })
+
+
+@pytest.fixture
+def runtime_blink(client):
+    # App-factory tests can evict backend modules before this client's app loads.
+    return import_module("backend.server.blink")
+
+
+def test_blink_settings_are_opt_in_and_disabling_restores_native_pause(
+    client, server, tmp_servers_root, monkeypatch, runtime_blink,
+):
+    server_id = server["id"]
+    url = f"/api/servers/{server_id}"
+    properties = tmp_servers_root / "servers" / server_id / "server.properties"
+    monkeypatch.setattr(runtime_blink, "unavailable_reason", lambda: None)
+
+    settings = client.get(url).get_json()
+    assert settings["blinkAvailable"] is True
+    assert "blinkEnabled" not in settings
+    response = client.put(f"{url}/settings", json={"blinkEnabled": True, "blinkSleepSeconds": 30})
+    assert response.status_code == 200
+    assert response.get_json()["blinkEnabled"] is True
+    assert "pause-when-empty-seconds=0\n" in properties.read_text()
+    assert "server-port=25571\n" in properties.read_text()
+
+    response = client.put(f"{url}/settings", json={"blinkEnabled": False})
+    assert response.status_code == 200
+    assert "pause-when-empty-seconds=42\n" in properties.read_text()
+
+
+@pytest.mark.parametrize("patch", [
+    {"blinkEnabled": "true"},
+    {"blinkEnabled": True, "blinkSleepSeconds": False},
+    {"blinkEnabled": True, "blinkSleepSeconds": 0},
+    {"blinkEnabled": True, "blinkBackendPort": 25571},
+    {"blinkEnabled": True, "blinkBackendPort": 25572},
+    {"blinkEnabled": True, "enableQuery": True},
+])
+def test_invalid_blink_settings_do_not_change_server(client, server, monkeypatch, runtime_blink, patch):
+    from backend.server import storage
+
+    storage.create_server({"name": "Other server", "port": 25572})
+    monkeypatch.setattr(runtime_blink, "unavailable_reason", lambda: None)
+    server_id = server["id"]
+
+    response = client.put(f"/api/servers/{server_id}/settings", json=patch)
+
+    assert response.status_code == 400
+    assert storage.get_server(server_id) == server
+
+
+def test_enabling_blink_on_an_unconfigured_host_fails(client, server, monkeypatch, runtime_blink):
+    monkeypatch.setattr(runtime_blink, "unavailable_reason", lambda: "Delegate the memory controller")
+
+    response = client.put(f"/api/servers/{server['id']}/settings", json={"blinkEnabled": True})
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Delegate the memory controller"
