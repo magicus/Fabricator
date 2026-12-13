@@ -6,7 +6,7 @@ const props = defineProps({
   status: {
     type: String,
     required: true,
-    validator: (v) => ['running', 'sleeping', 'stopped', 'pending', 'installing', 'failed', 'unknown'].includes(v)
+    validator: (v) => ['running', 'sleeping', 'waiting', 'stopped', 'pending', 'installing', 'failed', 'unknown'].includes(v)
   },
   label: {
     type: String,
@@ -21,6 +21,7 @@ const props = defineProps({
 const STATUS_META = {
   running:    { dot: 'var(--success)', label: 'status.running' },
   sleeping:   { dot: 'var(--primary)', label: 'status.sleeping' },
+  waiting:    { dot: 'var(--primary)', label: 'status.waiting' },
   stopped:    { dot: 'var(--text-disabled)', label: 'status.stopped' },
   pending:    { dot: 'var(--warning)', label: 'status.pending' },
   installing: { dot: 'var(--primary)', label: 'status.installing' },

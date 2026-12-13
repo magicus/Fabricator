@@ -2,10 +2,12 @@ from importlib import import_module
 import shlex
 import socket
 import tomllib
+from unittest.mock import Mock
 
 import pytest
 
 from backend.server import blink
+from backend.server.manager import ServerManager
 
 
 def test_config_keeps_java_arguments_and_uses_absolute_server_directory(tmp_path):
@@ -33,6 +35,50 @@ def test_automatic_port_is_free_and_busy_explicit_port_is_rejected():
         assert blink.backend_port({busy}) != busy
         with pytest.raises(blink.BlinkError, match="Could not bind"):
             blink.backend_port(set(), busy)
+
+
+@pytest.mark.parametrize("version, supported", [
+    ("blink 2.2.0", False), ("blink 2.3.0", True), ("blink 2.4.1", True),
+    ("blink 3.0.0", False), ("something else 2.3.0", False),
+])
+def test_reclaim_compatible_binary_version(monkeypatch, version, supported):
+    monkeypatch.setattr(blink.subprocess, "run", Mock(return_value=Mock(stdout=version)))
+
+    if supported:
+        blink.check_version("/usr/local/bin/blink")
+    else:
+        with pytest.raises(blink.BlinkError, match="requires Blink 2.3.0"):
+            blink.check_version("/usr/local/bin/blink")
+
+
+def test_properties_preflight_refuses_invalid_utf8_and_missing_symlink_target(tmp_path):
+    settings = tmp_path / "server.properties"
+    settings.write_bytes(b"motd=\xff\n")
+    with pytest.raises(blink.BlinkError, match="writable UTF-8"):
+        blink.check_server_properties(tmp_path)
+
+    settings.unlink()
+    blink.check_server_properties(tmp_path)
+    assert not settings.exists()
+    settings.symlink_to(tmp_path / "missing.properties")
+    with pytest.raises(blink.BlinkError, match="cannot create"):
+        blink.check_server_properties(tmp_path)
+
+
+def test_proxy_without_a_jvm_can_be_stopped_and_has_no_jvm_metrics(monkeypatch):
+    manager = ServerManager(cwd=".", command=["java"])
+    manager._process = Mock(poll=lambda: None)
+    manager._blink_run = Mock(port=35571)
+    monkeypatch.setattr(manager, "_get_psutil_process", lambda: None)
+
+    status = manager.status()
+
+    assert status["status"] == "running"
+    assert status["blinkWaiting"] is True
+    assert status["sleeping"] is False
+    assert "pid" not in status
+    assert "ram" not in status
+    assert manager.send_command("list")["success"] is False
 
 
 @pytest.fixture

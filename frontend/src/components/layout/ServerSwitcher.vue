@@ -5,7 +5,7 @@ import { useServerStore } from '../../stores/server'
 import { useAuthStore } from '../../stores/auth'
 import { useSidebarCollapsed } from '../../composables/useSidebarCollapsed'
 import { useMobileNav } from '../../composables/useMobileNav'
-import { getEffectiveStatus as statusOf } from '../../utils/getEffectiveStatus'
+import { getDisplayStatus as statusOf } from '../../utils/getEffectiveStatus'
 import { t, te } from '../../i18n'
 
 const route = useRoute()
@@ -95,14 +95,10 @@ const markMissing = (s) => missingIcons.value.add(store.iconUrlFor(s.id))
 // Rows without an icon keep its space while any row has one, so names line up.
 const anyIcon = computed(() => orderedServers.value.some((s) => iconFor(s)))
 
-const displayStatusOf = (s) => {
-  const status = statusOf(s)
-  return status === 'running' && s?.runtime?.sleeping ? 'sleeping' : status
-}
-
 const dotColor = (s) => {
-  switch (displayStatusOf(s)) {
+  switch (statusOf(s)) {
     case 'running':    return 'var(--success)'
+    case 'waiting':
     case 'sleeping':   return 'var(--primary)'
     case 'installing': return 'var(--primary)'
     case 'pending':    return 'var(--warning)'
@@ -114,8 +110,8 @@ const dotColor = (s) => {
 const metaText = (s) => {
   const loader = s?.loader ? s.loader.charAt(0).toUpperCase() + s.loader.slice(1) : ''
   const version = s?.version || ''
-  const raw = displayStatusOf(s)
-  const status = raw === 'sleeping' ? t('status.sleeping') : (
+  const raw = statusOf(s)
+  const status = raw === 'sleeping' || raw === 'waiting' ? t(`status.${raw}`) : (
     te(`switcher.status.${raw}`) ? t(`switcher.status.${raw}`) : raw
   )
   const parts = [loader && version ? `${loader} ${version}` : loader || version, status].filter(Boolean)

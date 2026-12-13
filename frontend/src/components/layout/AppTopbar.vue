@@ -72,10 +72,7 @@ const settingsCrumb = computed(() => {
 // StatusPill.vue owns the allowlist via its prop validator and falls back
 // to STATUS_META.unknown for unknown values — gating it here would just
 // duplicate that logic (F6/CC5).
-const pillStatus = computed(() => {
-  const { status, sleeping } = props.serverStatus
-  return status === 'running' && sleeping ? 'sleeping' : (status || 'unknown')
-})
+const pillStatus = computed(() => props.serverStatus.displayStatus || props.serverStatus.status || 'unknown')
 
 const pillSub = computed(() => {
   const loader = props.serverStatus.loader

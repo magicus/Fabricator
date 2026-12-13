@@ -47,7 +47,7 @@ import { installedEntryMatchesProjectRef } from '../utils/modrinthJarMatch'
 import { normalizeMotd } from '../utils/motd'
 // Status-display logic consolidated in utils/getEffectiveStatus (F6/CC5);
 // keep alias for the existing call sites in this file.
-import { getEffectiveStatus as pickEffectiveStatus } from '../utils/getEffectiveStatus'
+import { getDisplayStatus, getEffectiveStatus as pickEffectiveStatus } from '../utils/getEffectiveStatus'
 import {
   createProgressPoller,
   lostContactMessage,
@@ -408,7 +408,7 @@ export const useServerStore = defineStore('server', () => {
       // authoritative — picking runtime would display "stopped" while an
       // install thread is actively running.
       status: pickEffectiveStatus(server.value),
-      sleeping: server.value?.runtime?.sleeping === true,
+      displayStatus: getDisplayStatus(server.value),
       uptime: server.value?.runtime?.uptime || '—',
       version: server.value?.version || '—',
       loader: loaderName,
@@ -482,8 +482,9 @@ export const useServerStore = defineStore('server', () => {
   })
 
   const statusLabel = computed(() => {
-    const s = serverStatus.value.status
-    if (s === 'running' && serverStatus.value.sleeping) return t('status.sleeping')
+    const s = serverStatus.value.displayStatus
+    if (s === 'sleeping') return t('status.sleeping')
+    if (s === 'waiting') return t('status.waiting')
     if (s === 'running') return t('status.running')
     if (s === 'stopped') return t('status.stopped')
     if (s === 'pending') return t('status.pending')
@@ -507,7 +508,7 @@ export const useServerStore = defineStore('server', () => {
   const isInstalling = computed(() => installLoading.value || modpackInstalling.value)
 
   const canSendCommand = computed(() =>
-    serverStatus.value.status === 'running' && !serverStatus.value.sleeping && !!server.value
+    serverStatus.value.displayStatus === 'running' && !!server.value
   )
 
   // Description for the missing-mods confirm modal. Computed (not a function)

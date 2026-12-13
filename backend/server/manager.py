@@ -957,6 +957,9 @@ class ServerManager:
             status["blinkBackendPort"] = blink_run.port
             if jvm is not None:
                 status["pid"] = jvm.pid
+            elif not self._stopping:
+                status["blinkWaiting"] = True
+                status["message"] = "Blink is listening while the Minecraft process is unavailable"
         elif self._process and running:
             status["pid"] = self._process.pid
         with self._lock:

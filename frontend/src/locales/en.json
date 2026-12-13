@@ -54,6 +54,7 @@
   },
   "status": {
     "sleeping": "Sleeping",
+    "waiting": "Waiting for a connection",
     "running": "Running",
     "stopped": "Stopped",
     "pending": "Install Required",

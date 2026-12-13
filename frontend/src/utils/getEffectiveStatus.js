@@ -38,3 +38,12 @@ export function getEffectiveStatus(server, fallback = 'pending') {
   }
   return runtime || persisted || fallback
 }
+
+export function getDisplayStatus(server) {
+  const status = getEffectiveStatus(server)
+  if (status === 'running') {
+    if (server?.runtime?.sleeping) return 'sleeping'
+    if (server?.runtime?.blinkWaiting) return 'waiting'
+  }
+  return status
+}

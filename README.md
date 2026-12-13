@@ -247,9 +247,9 @@ can save and suspend an empty server and resume the same Java process when a
 player joins. Enable it per server. Fabricator still manages the Java version,
 JVM arguments, console, logs and server power controls.
 
-1. Install the standalone Blink 2.3.0 executable for your platform, for
-   example at `/usr/local/bin/blink`. Keep the executable outside directories
-   writable by the Fabricator service user.
+1. Install Blink 2.3.0 or a later Blink 2.x release, for example at
+   `/usr/local/bin/blink`. Keep the executable outside directories writable
+   by the Fabricator service user.
 2. Set `FABRICATOR_BLINK_EXECUTABLE=/usr/local/bin/blink` in the Fabricator
    service environment. Use `sudo systemctl edit fabricator` to create a
    drop-in with the following settings.

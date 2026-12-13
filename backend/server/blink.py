@@ -10,9 +10,12 @@ import re
 import shlex
 import shutil
 import socket
+import stat
+import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 
 logger = logging.getLogger(__name__)
@@ -47,17 +50,28 @@ def executable() -> str | None:
     return shutil.which(configured) if os.path.isabs(configured) else None
 
 
+def check_version(binary: str) -> None:
+    result = subprocess.run(
+        [binary, "--version"], capture_output=True, text=True, errors="replace", timeout=3, check=True
+    )
+    version = re.fullmatch(r"blink (\d+)\.(\d+)\.\d+(?:[-+]\S+)?", result.stdout.strip())
+    if not version or int(version[1]) != 2 or int(version[2]) < 3:
+        raise BlinkError("Automatic sleep requires Blink 2.3.0 or a later Blink 2.x release")
+
+
 def initialize() -> None:
     """Prepare the delegated subtree before Fabricator can start any children."""
     global _delegated_root, _setup_error
     if not os.environ.get("FABRICATOR_BLINK_EXECUTABLE") or _delegated_root is not None:
         return
-    if sys.platform != "linux" or executable() is None:
+    binary = executable()
+    if sys.platform != "linux" or binary is None:
         _setup_error = "Blink requires Linux and an executable FABRICATOR_BLINK_EXECUTABLE path"
         logger.warning("%s", _setup_error)
         return
 
     try:
+        check_version(binary)
         membership = Path("/proc/self/cgroup").read_text()
         group = next((line[3:] for line in membership.splitlines() if line.startswith("0::")), "/")
         root = CGROUP_ROOT / group.lstrip("/")
@@ -69,8 +83,8 @@ def initialize() -> None:
         (root / "cgroup.subtree_control").write_text("+memory")
         _delegated_root = root
         _setup_error = None
-    except (OSError, BlinkError) as exc:
-        _setup_error = f"Could not initialize Blink cgroups: {exc}"
+    except (OSError, BlinkError, subprocess.SubprocessError) as exc:
+        _setup_error = f"Could not initialize Blink: {exc}"
         logger.warning("%s", _setup_error)
 
 
@@ -150,6 +164,21 @@ version = "2.3.0"
 """
 
 
+def check_server_properties(directory: Path) -> None:
+    """Check that Blink can read and rewrite the game listener's settings."""
+    path = directory / "server.properties"
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise BlinkError(f"Expected a regular server.properties file in {directory}")
+        with path.open("r+", encoding="utf-8") as properties:
+            properties.read()
+    except FileNotFoundError:
+        if path.is_symlink() or not os.access(directory, os.W_OK | os.X_OK):
+            raise BlinkError(f"Blink cannot create server.properties in {directory}") from None
+    except (OSError, UnicodeError) as exc:
+        raise BlinkError(f"Blink needs a writable UTF-8 server.properties file: {exc}") from exc
+
+
 class BlinkRun:
     def __init__(self, server: dict, cwd: str, java_command: list[str], excluded_ports: set[int]):
         root = _delegated_root
@@ -159,10 +188,14 @@ class BlinkRun:
         server_id = str(server["id"])
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", server_id):
             raise BlinkError("Invalid server ID for a Blink cgroup")
-        self.group = root / f"{_SERVER_GROUP_PREFIX}{server_id}"
-        self.group.mkdir(exist_ok=True)
-        if self.populated():
-            raise BlinkError("A previous Blink process is still in the server's cgroup")
+        # Blink 2.3 logs failures to rewrite the file and keeps launching. A
+        # stale public bind here would leave the proxy without a usable JVM.
+        check_server_properties(Path(cwd))
+        # A previous process can exit just before its watcher removes its
+        # cgroup. Give each run its own leaf so that cleanup cannot signal or
+        # remove a replacement instance that has already started.
+        self.group = root / f"{_SERVER_GROUP_PREFIX}{server_id}-{uuid.uuid4().hex}"
+        self.group.mkdir()
         try:
             if not all(os.access(self.group / name, os.W_OK) for name in
                        ("cgroup.procs", "cgroup.kill", "memory.reclaim")):
