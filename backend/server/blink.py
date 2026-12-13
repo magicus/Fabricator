@@ -134,11 +134,6 @@ def config_text(server: dict, cwd: str, java_command: list[str], port: int) -> s
     delay = int(server.get("blinkSleepSeconds", DEFAULT_SLEEP_SECONDS))
     if not 1 <= delay <= MAX_SLEEP_SECONDS:
         raise BlinkError(f"Blink sleep delay must be between 1 and {MAX_SLEEP_SECONDS} seconds")
-    motd = (server.get("motd") or "").replace("\\n", "\n")
-    title = motd.partition("\n")[0].strip()
-    sleeping_motd = "§7Sleeping §8• §aJoin to wake up"
-    if title:
-        sleeping_motd += f"\n{title}"
     return f"""\
 [public]
 address = "{public_address(server)}"
@@ -158,7 +153,7 @@ min_online_time = 0
 deep_sleep_after = 0
 
 [motd]
-sleeping = {quoted(sleeping_motd)}
+sleeping = {quoted(server.get("motd") or "Minecraft server")}
 
 [advanced]
 rewrite_server_properties = true
