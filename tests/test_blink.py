@@ -28,6 +28,19 @@ def test_config_keeps_java_arguments_and_uses_absolute_server_directory(tmp_path
     assert config["advanced"]["usage_stats"] is False
 
 
+@pytest.mark.parametrize("motd, title", [
+    ("§eMy server\nSecond line", "\n§eMy server"),
+    (r"My server\nSecond line", "\nMy server"),
+    ("", ""),
+])
+def test_sleeping_motd_advertises_wake_on_join(tmp_path, motd, title):
+    config = tomllib.loads(blink.config_text(
+        {"port": 25571, "motd": motd}, str(tmp_path), ["java"], 35571,
+    ))
+
+    assert config["motd"]["sleeping"] == f"§7Sleeping §8• §aJoin to wake up{title}"
+
+
 def test_automatic_port_is_free_and_busy_explicit_port_is_rejected():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
